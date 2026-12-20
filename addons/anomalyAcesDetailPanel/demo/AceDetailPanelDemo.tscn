@@ -1,0 +1,176 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/anomalyAcesDetailPanel/demo/ace_detail_panel_demo.gd" id="1_demo_script"]
+[ext_resource type="PackedScene" path="res://addons/anomalyAcesDetailPanel/scenes/AceDetailPanel.tscn" id="2_panel_scene"]
+
+[node name="AceDetailPanelDemo" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_demo_script")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.05, 0.08, 0.13, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 48
+theme_override_constants/margin_top = 40
+theme_override_constants/margin_right = 48
+theme_override_constants/margin_bottom = 32
+
+[node name="MainVBox" type="VBoxContainer" parent="MarginContainer"]
+layout_mode = 2
+theme_override_constants/separation = 20
+
+[node name="ContentHBox" type="HBoxContainer" parent="MarginContainer/MainVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/separation = 32
+
+[node name="ControlsVBox" type="VBoxContainer" parent="MarginContainer/MainVBox/ContentHBox"]
+custom_minimum_size = Vector2(280, 0)
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="GlowHeader" type="Label" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+layout_mode = 2
+text = "Glow & Effects"
+
+[node name="RimButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Luminous Rim (Preset 1)"
+
+[node name="FeatherButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Pure Soft Feather (Preset 2)"
+
+[node name="CrispButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Legacy Crisp Border"
+
+[node name="PulseCheck" type="CheckButton" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Breathing Pulse"
+
+[node name="DottedCheck" type="CheckButton" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "Glossary Dotted Underline"
+
+[node name="Sep1" type="HSeparator" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+layout_mode = 2
+
+[node name="LayoutHeader" type="Label" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+layout_mode = 2
+text = "Layout Mode"
+
+[node name="TabsButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Paginated — Tabs"
+
+[node name="DotsButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Paginated — Dots"
+
+[node name="CounterButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Paginated — Counter"
+
+[node name="Cols2Button" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Columns — 2"
+
+[node name="Cols3Button" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Columns — 3"
+
+[node name="Sep2" type="HSeparator" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+layout_mode = 2
+
+[node name="ColorHeader" type="Label" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+layout_mode = 2
+text = "Accent Color"
+
+[node name="ColorRow" type="GridContainer" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+layout_mode = 2
+columns = 2
+theme_override_constants/h_separation = 8
+theme_override_constants/v_separation = 8
+
+[node name="CyanButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox/ColorRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Cyan"
+
+[node name="MagentaButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox/ColorRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Magenta"
+
+[node name="OrangeButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox/ColorRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Orange"
+
+[node name="EmeraldButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox/ColorRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Emerald"
+
+[node name="Sep3" type="HSeparator" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+layout_mode = 2
+
+[node name="FocusPanelButton" type="Button" parent="MarginContainer/MainVBox/ContentHBox/ControlsVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Focus Panel (Arrow Keys / D-Pad)"
+
+[node name="DemoDetailPanel" parent="MarginContainer/MainVBox/ContentHBox" instance=ExtResource("2_panel_scene")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+border_thickness_ratio = 0.02
+glow_style = 1
+include_inner_glow_in_margins = true
+extra_content_padding_ratio = 0.04
+title_horizontal_alignment = 1
+title_to_divider_spacing = 16
+divider_to_content_spacing = 24
+section_spacing = 16
+tooltip_font_size = 16
+
+[node name="StatusLabel" type="Label" parent="MarginContainer/MainVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Ready — hover links, press LB/RB or PgUp/PgDn to switch pages, or click Focus Panel."
+horizontal_alignment = 1

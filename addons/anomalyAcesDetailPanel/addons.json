@@ -1,0 +1,11 @@
+[
+  {
+    "owner": "anomalyaces",
+    "repo": "Anomaly-Aces-Detail-Panel",
+    "isRelease": false,
+    "version": "1.0",
+    "branch": "master",
+    "subfolder": "addons/anomalyAcesDetailPanel",
+    "dependencies": []
+  }
+]

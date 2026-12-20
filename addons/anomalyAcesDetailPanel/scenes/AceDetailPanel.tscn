@@ -1,0 +1,137 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://addons/anomalyAcesDetailPanel/shaders/ace_detail_panel.gdshader" id="1_shader"]
+[ext_resource type="Script" path="res://addons/anomalyAcesDetailPanel/scripts/ace_detail_panel.gd" id="2_script"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_46hsg"]
+resource_local_to_scene = true
+shader = ExtResource("1_shader")
+shader_parameter/size = Vector2(1920, 1080)
+shader_parameter/border_thickness = 54.0
+shader_parameter/corner_radius = 97.2
+shader_parameter/border_color_override = Color(1, 1, 1, 1)
+shader_parameter/enable_soft_glow = true
+shader_parameter/glow_style = 0
+shader_parameter/outer_glow_size = 25.92
+shader_parameter/inner_glow_size = 38.879999999999995
+shader_parameter/glow_intensity = 1.0
+shader_parameter/glow_falloff = 2.2
+shader_parameter/rim_core_ratio = 0.35
+shader_parameter/core_softness = 0.35
+shader_parameter/core_highlight = 0.25
+shader_parameter/enable_glow_pulse = false
+shader_parameter/pulse_frequency = 0.6
+shader_parameter/pulse_strength = 0.25
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_rihne"]
+resource_local_to_scene = true
+bg_color = Color(0, 0.23137255, 0.2784314, 0.6784314)
+border_color = Color(1, 1, 1, 1)
+
+[node name="AceDetailPanel" type="Panel"]
+texture_filter = 1
+material = SubResource("ShaderMaterial_46hsg")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+focus_mode = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_rihne")
+script = ExtResource("2_script")
+
+[node name="MarginContainer" type="MarginContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 75
+theme_override_constants/margin_top = 75
+theme_override_constants/margin_right = 75
+theme_override_constants/margin_bottom = 75
+
+[node name="ContentVBox" type="VBoxContainer" parent="MarginContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/separation = 0
+
+[node name="Title" type="Label" parent="MarginContainer/ContentVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 48
+autowrap_mode = 3
+
+[node name="TitleDividerSpacer" type="Control" parent="MarginContainer/ContentVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="TitleDivider" type="HSeparator" parent="MarginContainer/ContentVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="DividerContentSpacer" type="Control" parent="MarginContainer/ContentVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="DetailScroll" type="ScrollContainer" parent="MarginContainer/ContentVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+follow_focus = true
+horizontal_scroll_mode = 0
+
+[node name="DetailGrid" type="GridContainer" parent="MarginContainer/ContentVBox/DetailScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/h_separation = 24
+theme_override_constants/v_separation = 16
+
+[node name="ContentPaginationSpacer" type="Control" parent="MarginContainer/ContentVBox"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="PaginationBar" type="HBoxContainer" parent="MarginContainer/ContentVBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="PrevPageButton" type="Button" parent="MarginContainer/ContentVBox/PaginationBar"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+text = "<"
+
+[node name="PageIndicatorContainer" type="HBoxContainer" parent="MarginContainer/ContentVBox/PaginationBar"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+alignment = 1
+
+[node name="NextPageButton" type="Button" parent="MarginContainer/ContentVBox/PaginationBar"]
+unique_name_in_owner = true
+layout_mode = 2
+focus_mode = 0
+mouse_default_cursor_shape = 2
+text = ">"
