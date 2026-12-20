@@ -10,6 +10,7 @@ signal detail_link_focused(meta: String, section_index: int)
 signal page_changed(page_index: int, total_pages: int)
 signal navigation_exited(direction: Vector2i)
 signal input_device_changed(is_controller: bool)
+signal tooltips_toggled(enabled: bool)
 
 enum GlowStyle {
 	LUMINOUS_RIM = 0,      ## Preset 1: Thin luminous core rim + soft inner & outer halo
@@ -38,6 +39,11 @@ enum InputPromptMode {
 	CONTROLLER = 1,  ## Always show controller button prompt icons
 	KEYBOARD = 2,    ## Always show keyboard/mouse symbols (< >)
 	NONE = 3         ## Hide prompt icon overrides
+}
+
+enum FocusTooltipMode {
+	TOGGLE_ON_ACCEPT = 0,  ## Highlight links on focus without blocking text; press Enter/A to toggle tooltips on/off
+	AUTO_SHOW = 1          ## Automatically open tooltips whenever a link receives keyboard/controller focus
 }
 
 const DEFAULT_BORDER_COLOR: Color = Color.WHITE
@@ -401,6 +407,22 @@ const TOOLTIP_CURSOR_OFFSET: Vector2 = Vector2(16.0, 18.0)
 		_rebuild_detail_sections()
 
 @export_subgroup("Links & Tooltips")
+## Master toggle for showing tooltips (both mouse hover and keyboard/controller focus).
+@export var tooltips_enabled: bool = true:
+	set(value):
+		if tooltips_enabled == value:
+			return
+		tooltips_enabled = value
+		if not tooltips_enabled:
+			_focus_tooltip_open = false
+			_hide_tooltip()
+		notify_property_list_changed()
+		if is_inside_tree():
+			tooltips_toggled.emit(tooltips_enabled)
+
+## Controls whether keyboard/controller focus requires pressing Enter/A to toggle tooltips (preventing text overlap) or auto-shows them.
+@export var focus_tooltip_mode: FocusTooltipMode = FocusTooltipMode.TOGGLE_ON_ACCEPT
+
 ## Panel-wide glossary map (`meta_key -> tooltip BBCode`) used as a fallback for `[url=key]` links in any section.
 @export var shared_tooltips: Dictionary[String, String] = {}
 
@@ -521,7 +543,14 @@ const TOOLTIP_CURSOR_OFFSET: Vector2 = Vector2(16.0, 18.0)
 	set(value):
 		enable_keyboard_navigation = value
 		focus_mode = Control.FOCUS_ALL if enable_keyboard_navigation else Control.FOCUS_NONE
+		update_configuration_warnings()
 		notify_property_list_changed()
+
+## AceInputMap node (set to INPUT_MODE.UI) defining all InputMap action names for navigation, page flipping, and tooltip toggling.
+@export var input_map: AceInputMap = null:
+	set(value):
+		input_map = value
+		update_configuration_warnings()
 
 ## Allows controller LB/RB (and PageUp/PageDown) to flip pages even when focus is on another UI control.
 @export var allow_bumper_pagination_without_focus: bool = true
@@ -586,6 +615,7 @@ var _nav_zone: NavZone = NavZone.NONE
 var _focused_link_index: int = -1
 var _using_controller: bool = false
 var _tooltip_is_mouse_driven: bool = false
+var _focus_tooltip_open: bool = false
 var _tooltip_popup: PanelContainer = null
 var _tooltip_label: RichTextLabel = null
 var _tooltip_dotted_fx: _GlossaryDottedUnderlineEffect = null
@@ -649,11 +679,13 @@ func _validate_property(property: Dictionary) -> void:
 		"title_to_divider_spacing":
 			hide_in_editor = not show_title_divider
 
-		# Content -> Links & Tooltips (Pinned Glossary)
+		# Content -> Links & Tooltips (Tooltips & Pinned Glossary)
+		"focus_tooltip_mode", "tooltip_max_width", "tooltip_font_size", "enable_pinned_glossary":
+			hide_in_editor = not tooltips_enabled
 		"max_pinned_glossary_cards", "glossary_card_font_size", "highlight_glossary_terms_in_tooltip":
-			hide_in_editor = not enable_pinned_glossary
+			hide_in_editor = (not tooltips_enabled or not enable_pinned_glossary)
 		"glossary_highlight_color", "glossary_highlight_dotted_underline", "glossary_highlight_bold":
-			hide_in_editor = (not enable_pinned_glossary or not highlight_glossary_terms_in_tooltip)
+			hide_in_editor = (not tooltips_enabled or not enable_pinned_glossary or not highlight_glossary_terms_in_tooltip)
 
 		# Layout: Pagination vs Columns
 		"current_page_index", "page_indicator_style", "show_pagination_controls", "wrap_pagination", "pagination_font_size", "content_to_pagination_spacing":
@@ -662,7 +694,7 @@ func _validate_property(property: Dictionary) -> void:
 			hide_in_editor = (layout_mode_type != DetailLayoutMode.COLUMNS)
 
 		# Layout -> Navigation
-		"allow_bumper_pagination_without_focus", "prompt_display_mode", "focused_link_bg_color", "focused_link_text_color":
+		"input_map", "allow_bumper_pagination_without_focus", "prompt_display_mode", "focused_link_bg_color", "focused_link_text_color":
 			hide_in_editor = not enable_keyboard_navigation
 		"prev_page_controller_icon", "next_page_controller_icon":
 			hide_in_editor = (not enable_keyboard_navigation or prompt_display_mode == InputPromptMode.KEYBOARD or prompt_display_mode == InputPromptMode.NONE)
@@ -745,31 +777,78 @@ func _input(event: InputEvent) -> void:
 		_position_tooltip(get_viewport().get_mouse_position())
 
 
+func _get_configuration_warnings() -> PackedStringArray:
+	var warnings: PackedStringArray = []
+	if enable_keyboard_navigation and _resolve_input_map() == null:
+		warnings.append("Assign an AceInputMap node (INPUT_MODE.UI) to input_map to customize InputMap bindings (falls back to default ui_* actions when unset).")
+	return warnings
+
+
+func _resolve_input_map() -> AceInputMap:
+	if input_map != null and is_instance_valid(input_map):
+		return input_map
+	var child_map: AceInputMap = get_node_or_null("AceInputMap") as AceInputMap
+	if child_map != null:
+		return child_map
+	return null
+
+
+func _get_ui_action(prop_name: String, default_action: String) -> String:
+	var map_node: AceInputMap = _resolve_input_map()
+	if map_node != null:
+		var val: String = String(map_node.get(prop_name))
+		if not val.is_empty():
+			return val
+	return default_action
+
+
+func _is_action_pressed_safe(event: InputEvent, action_name: String, allow_echo: bool = false) -> bool:
+	if action_name.is_empty() or not InputMap.has_action(action_name):
+		return false
+	return event.is_action_pressed(action_name, allow_echo)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if Engine.is_editor_hint() or not enable_keyboard_navigation or not is_visible_in_tree():
 		return
+
+	# Optional global/focused tooltip toggle action from AceInputMap
+	var toggle_tip_action: String = _get_ui_action("ui_toggle_tooltip_input", "")
+	if not toggle_tip_action.is_empty() and (has_focus() or allow_bumper_pagination_without_focus):
+		if _is_action_pressed_safe(event, toggle_tip_action, false):
+			toggle_tooltips()
+			if get_viewport() != null:
+				get_viewport().set_input_as_handled()
+			return
+
 	if layout_mode_type != DetailLayoutMode.PAGINATED or get_page_count() <= 1:
 		return
 	if not has_focus() and not allow_bumper_pagination_without_focus:
 		return
 
+	var prev_action: String = _get_ui_action("ui_prev_page_input", "ui_page_up")
+	var next_action: String = _get_ui_action("ui_next_page_input", "ui_page_down")
+
+	if _is_action_pressed_safe(event, prev_action, false):
+		prev_page()
+		if get_viewport() != null:
+			get_viewport().set_input_as_handled()
+		return
+	if _is_action_pressed_safe(event, next_action, false):
+		next_page()
+		if get_viewport() != null:
+			get_viewport().set_input_as_handled()
+		return
+
+	# Graceful controller bumper fallback when using default ui_page_up/ui_page_down (which only bind PageUp/PageDown in Godot by default)
 	if event is InputEventJoypadButton and event.pressed:
-		if event.button_index == JOY_BUTTON_LEFT_SHOULDER:
+		if prev_action == "ui_page_up" and event.button_index == JOY_BUTTON_LEFT_SHOULDER:
 			set_using_controller(true)
 			prev_page()
 			if get_viewport() != null:
 				get_viewport().set_input_as_handled()
-		elif event.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+		elif next_action == "ui_page_down" and event.button_index == JOY_BUTTON_RIGHT_SHOULDER:
 			set_using_controller(true)
-			next_page()
-			if get_viewport() != null:
-				get_viewport().set_input_as_handled()
-	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_PAGEUP:
-			prev_page()
-			if get_viewport() != null:
-				get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_PAGEDOWN:
 			next_page()
 			if get_viewport() != null:
 				get_viewport().set_input_as_handled()
@@ -781,22 +860,39 @@ func _gui_input(event: InputEvent) -> void:
 
 	_detect_input_device(event)
 
-	if event.is_action_pressed("ui_cancel", false):
-		exit_navigation(Vector2i.LEFT)
+	var cancel_action: String = _get_ui_action("ui_cancel_input", "ui_cancel")
+	var down_action: String = _get_ui_action("ui_down_input", "ui_down")
+	var up_action: String = _get_ui_action("ui_up_input", "ui_up")
+	var left_action: String = _get_ui_action("ui_left_input", "ui_left")
+	var right_action: String = _get_ui_action("ui_right_input", "ui_right")
+	var accept_action: String = _get_ui_action("ui_accept_input", "ui_accept")
+	var toggle_tip_action: String = _get_ui_action("ui_toggle_tooltip_input", "")
+
+	if not toggle_tip_action.is_empty() and _is_action_pressed_safe(event, toggle_tip_action, false):
+		toggle_tooltips()
 		accept_event()
 		return
 
-	if event.is_action_pressed("ui_down", true):
+	if _is_action_pressed_safe(event, cancel_action, false):
+		if is_tooltip_visible():
+			_focus_tooltip_open = false
+			_hide_tooltip()
+		else:
+			exit_navigation(Vector2i.LEFT)
+		accept_event()
+		return
+
+	if _is_action_pressed_safe(event, down_action, true):
 		_handle_nav_down()
 		accept_event()
 		return
 
-	if event.is_action_pressed("ui_up", true):
+	if _is_action_pressed_safe(event, up_action, true):
 		_handle_nav_up()
 		accept_event()
 		return
 
-	if event.is_action_pressed("ui_left", false):
+	if _is_action_pressed_safe(event, left_action, false):
 		if _nav_zone == NavZone.PAGINATION:
 			prev_page()
 		else:
@@ -804,7 +900,7 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 		return
 
-	if event.is_action_pressed("ui_right", false):
+	if _is_action_pressed_safe(event, right_action, false):
 		if _nav_zone == NavZone.PAGINATION:
 			next_page()
 		elif focus_neighbor_right != NodePath():
@@ -812,9 +908,11 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 		return
 
-	if event.is_action_pressed("ui_accept", false):
+	if _is_action_pressed_safe(event, accept_action, false):
 		if _nav_zone == NavZone.LINKS and _focused_link_index >= 0 and _focused_link_index < _focusable_links.size():
 			var link: Dictionary = _focusable_links[_focused_link_index]
+			if tooltips_enabled:
+				toggle_focused_tooltip()
 			_on_detail_meta_clicked(link.meta, int(link.section_index))
 		elif _nav_zone == NavZone.PAGINATION:
 			next_page()
@@ -864,10 +962,11 @@ func get_focusable_link_count() -> int:
 	return _focusable_links.size()
 
 
-## Public API: focus a specific link index (0-based) in the active page, highlighting it and showing its tooltip.
+## Public API: focus a specific link index (0-based) in the active page, highlighting it and showing its tooltip if active.
 func focus_link(index: int) -> void:
 	if _focusable_links.is_empty():
 		_focused_link_index = -1
+		_focus_tooltip_open = false
 		_hide_tooltip()
 		return
 
@@ -881,11 +980,58 @@ func focus_link(index: int) -> void:
 	var sec_idx: int = int(link.section_index)
 	detail_link_focused.emit(meta_str, sec_idx)
 
-	var tip: String = resolve_tooltip_text(meta_str, sec_idx)
-	if tip != "":
-		_show_tooltip_for_focused_link(tip, link)
+	var should_show: bool = tooltips_enabled and (
+		focus_tooltip_mode == FocusTooltipMode.AUTO_SHOW or _focus_tooltip_open
+	)
+	if should_show:
+		var tip: String = resolve_tooltip_text(meta_str, sec_idx)
+		if tip != "":
+			_focus_tooltip_open = true
+			_show_tooltip_for_focused_link(tip, link)
+		else:
+			_hide_tooltip()
 	else:
 		_hide_tooltip()
+
+
+## Public API: enable or disable all tooltips globally (immediately hides open tooltips when disabled).
+func set_tooltips_enabled(enabled: bool) -> void:
+	tooltips_enabled = enabled
+
+
+## Public API: toggle tooltips globally on/off and return the new enabled state.
+func toggle_tooltips() -> bool:
+	tooltips_enabled = not tooltips_enabled
+	return tooltips_enabled
+
+
+## Public API: returns true if the floating tooltip popup is currently visible.
+func is_tooltip_visible() -> bool:
+	return _tooltip_popup != null and is_instance_valid(_tooltip_popup) and _tooltip_popup.visible
+
+
+## Public API: toggles the tooltip on/off for the currently keyboard/controller-focused link.
+func toggle_focused_tooltip() -> bool:
+	if not tooltips_enabled or _nav_zone != NavZone.LINKS or _focused_link_index < 0 or _focused_link_index >= _focusable_links.size():
+		_focus_tooltip_open = false
+		_hide_tooltip()
+		return false
+
+	if is_tooltip_visible() and not _tooltip_is_mouse_driven:
+		_focus_tooltip_open = false
+		_hide_tooltip()
+		return false
+
+	var link: Dictionary = _focusable_links[_focused_link_index]
+	var tip: String = resolve_tooltip_text(String(link.meta), int(link.section_index))
+	if tip != "":
+		_focus_tooltip_open = true
+		_show_tooltip_for_focused_link(tip, link)
+		return true
+
+	_focus_tooltip_open = false
+	_hide_tooltip()
+	return false
 
 
 ## Public API: explicitly toggle controller vs. keyboard prompt icons (useful for AUTO testing or parent sync).
@@ -934,6 +1080,7 @@ func go_to_page(index: int) -> void:
 	var target: int = clampi(index, 0, page_count - 1)
 	var changed: bool = (target != current_page_index)
 	current_page_index = target
+	_focus_tooltip_open = false
 	_hide_tooltip()
 	_reset_scroll()
 	_rebuild_detail_sections()
@@ -1895,6 +2042,7 @@ func _on_panel_focus_exited() -> void:
 func _clear_navigation_state() -> void:
 	_nav_zone = NavZone.NONE
 	_focused_link_index = -1
+	_focus_tooltip_open = false
 	_refresh_link_highlights()
 	_rebuild_pagination_bar()
 	_hide_tooltip()
@@ -1903,6 +2051,7 @@ func _clear_navigation_state() -> void:
 func _enter_pagination_zone() -> void:
 	_nav_zone = NavZone.PAGINATION
 	_focused_link_index = -1
+	_focus_tooltip_open = false
 	_refresh_link_highlights()
 	_hide_tooltip()
 	_rebuild_pagination_bar()
@@ -1964,6 +2113,8 @@ func _on_detail_meta_hover_started(meta: Variant, section_index: int, body: Rich
 		_refresh_link_highlights()
 	detail_link_hovered.emit(meta_str, section_index)
 
+	if not tooltips_enabled:
+		return
 	var tip: String = resolve_tooltip_text(meta_str, section_index)
 	if tip != "":
 		_tooltip_is_mouse_driven = true
@@ -2061,7 +2212,7 @@ func _update_tooltip_style() -> void:
 
 
 func _show_tooltip(bbcode_text: String) -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or not tooltips_enabled:
 		return
 	_ensure_tooltip_popup()
 	if _tooltip_dotted_fx != null:
@@ -2076,7 +2227,7 @@ func _show_tooltip(bbcode_text: String) -> void:
 
 
 func _show_tooltip_for_focused_link(bbcode_text: String, link: Dictionary) -> void:
-	if not is_inside_tree():
+	if not is_inside_tree() or not tooltips_enabled:
 		return
 	_tooltip_is_mouse_driven = false
 	_ensure_tooltip_popup()

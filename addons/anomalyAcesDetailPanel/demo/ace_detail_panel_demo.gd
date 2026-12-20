@@ -114,6 +114,14 @@ func _wire_controls() -> void:
 		panel.glossary_highlight_dotted_underline = on
 		status_label.text = "Glossary Dotted Underline: %s" % ("ON" if on else "OFF")
 	)
+	(%TooltipsCheck as CheckButton).toggled.connect(func(on: bool) -> void:
+		panel.set_tooltips_enabled(on)
+		status_label.text = "Tooltips Enabled: %s" % ("ON" if on else "OFF")
+	)
+	(%AutoShowCheck as CheckButton).toggled.connect(func(on: bool) -> void:
+		panel.focus_tooltip_mode = AceDetailPanel.FocusTooltipMode.AUTO_SHOW if on else AceDetailPanel.FocusTooltipMode.TOGGLE_ON_ACCEPT
+		status_label.text = "Focus Tooltip Mode: %s" % ("Auto-Show" if on else "Toggle on Enter/A")
+	)
 
 	(%TabsButton as Button).pressed.connect(func() -> void:
 		panel.layout_mode_type = AceDetailPanel.DetailLayoutMode.PAGINATED

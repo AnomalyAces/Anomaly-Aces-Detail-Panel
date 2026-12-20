@@ -6,6 +6,16 @@
     "version": "1.0",
     "branch": "master",
     "subfolder": "addons/anomalyAcesDetailPanel",
-    "dependencies": []
+    "dependencies": [
+      {
+        "owner": "anomalyaces",
+        "repo": "Anomaly-Aces-InputMap",
+        "isRelease": false,
+        "version": "1.0",
+        "branch": "master",
+        "subfolder": "addons/anomalyAcesInputMap",
+        "dependencies": []
+      }
+    ]
   }
 ]
