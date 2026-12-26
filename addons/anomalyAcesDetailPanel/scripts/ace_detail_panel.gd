@@ -1079,11 +1079,19 @@ func go_to_page(index: int) -> void:
 
 	var target: int = clampi(index, 0, page_count - 1)
 	var changed: bool = (target != current_page_index)
+	var prev_zone: NavZone = _nav_zone
 	current_page_index = target
 	_focus_tooltip_open = false
 	_hide_tooltip()
 	_reset_scroll()
 	_rebuild_detail_sections()
+	if has_focus() and enable_keyboard_navigation:
+		if prev_zone == NavZone.PAGINATION and _has_pagination_bar():
+			_enter_pagination_zone()
+		elif _focusable_links.size() > 0:
+			focus_link(0)
+		elif _has_pagination_bar():
+			_enter_pagination_zone()
 	if changed:
 		page_changed.emit(current_page_index, page_count)
 
@@ -1944,6 +1952,12 @@ func _strip_bbcode(text: String) -> String:
 	return _bbcode_strip_regex.sub(text, "", true)
 
 
+func _strip_color_tags_keep_img(text: String) -> String:
+	var rx := RegEx.new()
+	rx.compile("\\[/?(color|bgcolor)(=[^\\]]*)?\\]")
+	return rx.sub(text, "", true)
+
+
 func _extract_focusable_links(raw_bbcode: String, section_index: int, body: RichTextLabel) -> void:
 	if raw_bbcode == "" or raw_bbcode.find("[url") == -1:
 		return
@@ -1994,7 +2008,8 @@ func _format_section_bbcode(bbcode: String, focused_match_index: int = -1) -> St
 		var url_attr: String = m.get_string(1)
 		var inner_text: String = m.get_string(2)
 		if match_idx == focused_match_index:
-			output += "[url%s][bgcolor=#%s][color=#%s] %s [/color][/bgcolor][/url]" % [url_attr, focus_bg_hex, focus_text_hex, _strip_bbcode(inner_text)]
+			var focused_inner: String = _strip_color_tags_keep_img(inner_text) if inner_text.find("[img") != -1 else _strip_bbcode(inner_text)
+			output += "[url%s][bgcolor=#%s][color=#%s] %s [/color][/bgcolor][/url]" % [url_attr, focus_bg_hex, focus_text_hex, focused_inner]
 		elif inner_text.find("[color=") != -1:
 			output += m.get_string(0)
 		else:
@@ -2076,6 +2091,8 @@ func _handle_nav_up() -> void:
 	if _nav_zone == NavZone.PAGINATION:
 		if _focusable_links.size() > 0:
 			focus_link(_focusable_links.size() - 1)
+		elif focus_neighbor_top != NodePath():
+			exit_navigation(Vector2i.UP)
 	elif _nav_zone == NavZone.LINKS:
 		if _focused_link_index > 0:
 			focus_link(_focused_link_index - 1)
@@ -2084,6 +2101,8 @@ func _handle_nav_up() -> void:
 	elif _nav_zone == NavZone.NONE:
 		if _focusable_links.size() > 0:
 			focus_link(_focusable_links.size() - 1)
+		elif focus_neighbor_top != NodePath():
+			exit_navigation(Vector2i.UP)
 
 
 func _detect_input_device(event: InputEvent) -> void:
