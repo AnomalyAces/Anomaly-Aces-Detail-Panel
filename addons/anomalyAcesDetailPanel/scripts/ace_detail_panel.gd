@@ -892,19 +892,13 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 		return
 
-	if _is_action_pressed_safe(event, left_action, false):
-		if _nav_zone == NavZone.PAGINATION:
-			prev_page()
-		else:
-			exit_navigation(Vector2i.LEFT)
+	if _is_action_pressed_safe(event, left_action, true):
+		_handle_nav_left()
 		accept_event()
 		return
 
-	if _is_action_pressed_safe(event, right_action, false):
-		if _nav_zone == NavZone.PAGINATION:
-			next_page()
-		elif focus_neighbor_right != NodePath():
-			exit_navigation(Vector2i.RIGHT)
+	if _is_action_pressed_safe(event, right_action, true):
+		_handle_nav_right()
 		accept_event()
 		return
 
@@ -1987,6 +1981,14 @@ func _extract_focusable_links(raw_bbcode: String, section_index: int, body: Rich
 		match_idx += 1
 
 
+func _preserve_img_true_color(text: String) -> String:
+	if text.find("[img") == -1:
+		return text
+	var rx := RegEx.new()
+	rx.compile("\\[img[^\\]]*\\].*?\\[/img\\]")
+	return rx.sub(text, "[color=#ffffffff]$0[/color]", true)
+
+
 func _format_section_bbcode(bbcode: String, focused_match_index: int = -1) -> String:
 	if bbcode == "" or bbcode.find("[url") == -1:
 		return bbcode
@@ -2008,12 +2010,13 @@ func _format_section_bbcode(bbcode: String, focused_match_index: int = -1) -> St
 		var url_attr: String = m.get_string(1)
 		var inner_text: String = m.get_string(2)
 		if match_idx == focused_match_index:
-			var focused_inner: String = _strip_color_tags_keep_img(inner_text) if inner_text.find("[img") != -1 else _strip_bbcode(inner_text)
+			var focused_inner: String = _preserve_img_true_color(_strip_color_tags_keep_img(inner_text)) if inner_text.find("[img") != -1 else _strip_bbcode(inner_text)
 			output += "[url%s][bgcolor=#%s][color=#%s] %s [/color][/bgcolor][/url]" % [url_attr, focus_bg_hex, focus_text_hex, focused_inner]
 		elif inner_text.find("[color=") != -1:
 			output += m.get_string(0)
 		else:
-			output += "[url%s][color=#%s]%s[/color][/url]" % [url_attr, color_hex, inner_text]
+			var safe_inner: String = _preserve_img_true_color(inner_text)
+			output += "[url%s][color=#%s]%s[/color][/url]" % [url_attr, color_hex, safe_inner]
 		last_end = m.get_end()
 		match_idx += 1
 
@@ -2072,14 +2075,71 @@ func _enter_pagination_zone() -> void:
 	_rebuild_pagination_bar()
 
 
+func _get_active_link_grid_columns() -> int:
+	if _focusable_links.is_empty():
+		return 1
+	var link_idx: int = clampi(_focused_link_index, 0, _focusable_links.size() - 1) if _focused_link_index >= 0 else 0
+	var body: RichTextLabel = _focusable_links[link_idx].get("body") as RichTextLabel
+	if body == null or not _section_raw_bbcode.has(body):
+		return 1
+	var raw: String = _section_raw_bbcode[body]
+	var rx := RegEx.new()
+	rx.compile("\\[table=(\\d+)\\]")
+	var m: RegExMatch = rx.search(raw)
+	if m != null:
+		return maxi(1, int(m.get_string(1)))
+	return 1
+
+
+func _handle_nav_left() -> void:
+	if _nav_zone == NavZone.PAGINATION:
+		prev_page()
+		return
+	var cols: int = _get_active_link_grid_columns()
+	if _nav_zone == NavZone.LINKS and cols > 1 and _focusable_links.size() > 0:
+		var col: int = _focused_link_index % cols
+		if col > 0:
+			focus_link(_focused_link_index - 1)
+			return
+		if _focused_link_index > 0 and focus_neighbor_left == NodePath():
+			focus_link(_focused_link_index - 1)
+			return
+	exit_navigation(Vector2i.LEFT)
+
+
+func _handle_nav_right() -> void:
+	if _nav_zone == NavZone.PAGINATION:
+		next_page()
+		return
+	var cols: int = _get_active_link_grid_columns()
+	if _nav_zone == NavZone.LINKS and cols > 1 and _focusable_links.size() > 0:
+		var col: int = _focused_link_index % cols
+		if _focused_link_index + 1 < _focusable_links.size() and (col + 1 < cols or focus_neighbor_right == NodePath()):
+			focus_link(_focused_link_index + 1)
+			return
+	if focus_neighbor_right != NodePath():
+		exit_navigation(Vector2i.RIGHT)
+
+
 func _handle_nav_down() -> void:
 	if _nav_zone == NavZone.LINKS:
-		if _focused_link_index + 1 < _focusable_links.size():
-			focus_link(_focused_link_index + 1)
-		elif _has_pagination_bar():
-			_enter_pagination_zone()
-		elif _focusable_links.size() > 0:
-			focus_link(0)
+		var cols: int = _get_active_link_grid_columns()
+		if cols > 1:
+			var cur_row: int = _focused_link_index / cols
+			var last_row: int = (_focusable_links.size() - 1) / cols
+			if cur_row < last_row:
+				focus_link(mini(_focused_link_index + cols, _focusable_links.size() - 1))
+			elif _has_pagination_bar():
+				_enter_pagination_zone()
+			elif _focusable_links.size() > 0:
+				focus_link(_focused_link_index % cols)
+		else:
+			if _focused_link_index + 1 < _focusable_links.size():
+				focus_link(_focused_link_index + 1)
+			elif _has_pagination_bar():
+				_enter_pagination_zone()
+			elif _focusable_links.size() > 0:
+				focus_link(0)
 	elif _nav_zone == NavZone.NONE:
 		if _focusable_links.size() > 0:
 			focus_link(0)
@@ -2094,10 +2154,17 @@ func _handle_nav_up() -> void:
 		elif focus_neighbor_top != NodePath():
 			exit_navigation(Vector2i.UP)
 	elif _nav_zone == NavZone.LINKS:
-		if _focused_link_index > 0:
-			focus_link(_focused_link_index - 1)
-		elif focus_neighbor_top != NodePath():
-			exit_navigation(Vector2i.UP)
+		var cols: int = _get_active_link_grid_columns()
+		if cols > 1:
+			if _focused_link_index - cols >= 0:
+				focus_link(_focused_link_index - cols)
+			elif focus_neighbor_top != NodePath():
+				exit_navigation(Vector2i.UP)
+		else:
+			if _focused_link_index > 0:
+				focus_link(_focused_link_index - 1)
+			elif focus_neighbor_top != NodePath():
+				exit_navigation(Vector2i.UP)
 	elif _nav_zone == NavZone.NONE:
 		if _focusable_links.size() > 0:
 			focus_link(_focusable_links.size() - 1)
@@ -2395,6 +2462,8 @@ func _position_tooltip_for_focused_link(link: Dictionary) -> void:
 	if body != null and is_instance_valid(body):
 		var parsed: String = body.get_parsed_text()
 		var label_str: String = String(link.label)
+		if label_str.is_empty():
+			label_str = "\uFFFC"
 		var occ: int = int(link.occurrence)
 		var search_from: int = 0
 		var char_idx: int = -1
