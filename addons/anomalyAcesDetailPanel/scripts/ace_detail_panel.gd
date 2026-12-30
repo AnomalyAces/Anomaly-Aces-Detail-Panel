@@ -618,6 +618,8 @@ var _tooltip_is_mouse_driven: bool = false
 var _focus_tooltip_open: bool = false
 var _tooltip_popup: PanelContainer = null
 var _tooltip_label: RichTextLabel = null
+var _last_tooltip_mouse_pos: Vector2 = Vector2.ZERO
+var _last_tooltip_link: Dictionary = {}
 var _tooltip_dotted_fx: _GlossaryDottedUnderlineEffect = null
 var _glossary_stack: VBoxContainer = null
 var _glossary_entries: Dictionary[String, String] = {}
@@ -2292,9 +2294,83 @@ func _update_tooltip_style() -> void:
 		_tooltip_label.add_theme_font_size_override("italics_font_size", tooltip_font_size)
 		_tooltip_label.add_theme_font_size_override("bold_italics_font_size", tooltip_font_size)
 		_tooltip_label.add_theme_color_override("default_color", detail_color)
-		_tooltip_label.custom_minimum_size = Vector2(min(tooltip_max_width, 280), 0.0)
+		var inner_w: float = maxf(160.0, _get_effective_tooltip_width() - 28.0)
+		_tooltip_label.custom_minimum_size = Vector2(inner_w, 0.0)
+		_tooltip_label.size.x = inner_w
 	if _tooltip_dotted_fx != null:
 		_tooltip_dotted_fx.font_size = tooltip_font_size
+
+
+func _get_effective_tooltip_width() -> float:
+	var max_w: float = maxf(200.0, float(tooltip_max_width))
+	var target_w: float = max_w
+	if size.x > 0.0:
+		target_w = clampf(size.x * 0.92, minf(260.0, max_w), max_w)
+	if get_viewport() != null:
+		var vp_w: float = get_viewport().get_visible_rect().size.x
+		if vp_w > 0.0:
+			target_w = minf(target_w, maxf(200.0, vp_w - 24.0))
+	return target_w
+
+
+func _fit_tooltip_popup_size(target_w: float) -> Vector2:
+	if _tooltip_popup == null or not is_instance_valid(_tooltip_popup):
+		return Vector2.ZERO
+	var inner_w: float = maxf(160.0, target_w - 28.0)
+	if _tooltip_label != null and is_instance_valid(_tooltip_label):
+		_tooltip_label.custom_minimum_size = Vector2(inner_w, 0.0)
+		_tooltip_label.size.x = inner_w
+	var content_h: float = float(_tooltip_label.get_content_height()) if (_tooltip_label != null and is_instance_valid(_tooltip_label)) else 0.0
+	# Padding accounts for MarginContainer (top 8 + bottom 8) + StyleBox border thickness (2..4 px).
+	var target_h: float = maxf(32.0, content_h + 20.0)
+	if get_viewport() != null:
+		var vp_h: float = get_viewport().get_visible_rect().size.y
+		if vp_h > 0.0:
+			target_h = minf(target_h, maxf(120.0, vp_h * 0.65))
+	_tooltip_popup.custom_minimum_size = Vector2(target_w, 0.0)
+	_tooltip_popup.size = Vector2(target_w, target_h)
+	return _tooltip_popup.size
+
+
+func _fit_glossary_stack_size() -> Vector2:
+	if _glossary_stack == null or not is_instance_valid(_glossary_stack) or not _glossary_stack.visible:
+		return Vector2.ZERO
+	var card_w: float = minf(_get_effective_tooltip_width(), 340.0)
+	var inner_w: float = maxf(160.0, card_w - 24.0)
+	var total_h: float = 0.0
+	var sep: float = 6.0
+	var visible_count: int = 0
+	for child in _glossary_stack.get_children():
+		if not (child is PanelContainer):
+			continue
+		var card: PanelContainer = child as PanelContainer
+		var lbl: RichTextLabel = card.get_node_or_null("CardMargin/CardLabel") as RichTextLabel
+		var card_h: float = 32.0
+		if lbl != null and is_instance_valid(lbl):
+			lbl.custom_minimum_size = Vector2(inner_w, 0.0)
+			lbl.size.x = inner_w
+			card_h = maxf(28.0, float(lbl.get_content_height()) + 16.0)
+		card.custom_minimum_size = Vector2(card_w, 0.0)
+		card.size = Vector2(card_w, card_h)
+		if visible_count > 0:
+			total_h += sep
+		total_h += card_h
+		visible_count += 1
+	_glossary_stack.custom_minimum_size = Vector2(card_w, 0.0)
+	_glossary_stack.size = Vector2(card_w, total_h)
+	return _glossary_stack.size
+
+
+func _refit_active_tooltip_deferred() -> void:
+	if not is_inside_tree() or _tooltip_popup == null or not is_instance_valid(_tooltip_popup) or not _tooltip_popup.visible:
+		return
+	_fit_tooltip_popup_size(_get_effective_tooltip_width())
+	_fit_glossary_stack_size()
+	if _tooltip_is_mouse_driven:
+		var mpos: Vector2 = get_viewport().get_mouse_position() if get_viewport() != null else _last_tooltip_mouse_pos
+		_position_tooltip(mpos)
+	elif not _last_tooltip_link.is_empty():
+		_position_tooltip_for_focused_link(_last_tooltip_link)
 
 
 func _show_tooltip(bbcode_text: String) -> void:
@@ -2303,28 +2379,46 @@ func _show_tooltip(bbcode_text: String) -> void:
 	_ensure_tooltip_popup()
 	if _tooltip_dotted_fx != null:
 		_tooltip_dotted_fx.reset_segments()
+	var target_w: float = _get_effective_tooltip_width()
+	var inner_w: float = maxf(160.0, target_w - 28.0)
+	# Pre-size RichTextLabel width BEFORE assigning text so first-render shaping never wraps at 0 px width.
+	_tooltip_label.custom_minimum_size = Vector2(inner_w, 0.0)
+	_tooltip_label.size = Vector2(inner_w, 0.0)
+	_tooltip_popup.custom_minimum_size = Vector2(target_w, 0.0)
+	_tooltip_popup.size = Vector2(target_w, 0.0)
 	var matched_terms: Array[Dictionary] = find_matching_glossary_terms(bbcode_text)
 	_tooltip_label.text = format_tooltip_with_glossary_highlights(bbcode_text, matched_terms)
-	_tooltip_popup.reset_size()
+	_fit_tooltip_popup_size(target_w)
 	_tooltip_popup.visible = true
 	_populate_glossary_stack_from_terms(matched_terms)
 	if get_viewport() != null:
-		_position_tooltip(get_viewport().get_mouse_position())
+		_last_tooltip_mouse_pos = get_viewport().get_mouse_position()
+		_position_tooltip(_last_tooltip_mouse_pos)
+	call_deferred("_refit_active_tooltip_deferred")
 
 
 func _show_tooltip_for_focused_link(bbcode_text: String, link: Dictionary) -> void:
 	if not is_inside_tree() or not tooltips_enabled:
 		return
 	_tooltip_is_mouse_driven = false
+	_last_tooltip_link = link
 	_ensure_tooltip_popup()
 	if _tooltip_dotted_fx != null:
 		_tooltip_dotted_fx.reset_segments()
+	var target_w: float = _get_effective_tooltip_width()
+	var inner_w: float = maxf(160.0, target_w - 28.0)
+	# Pre-size RichTextLabel width BEFORE assigning text so first-render shaping never wraps at 0 px width.
+	_tooltip_label.custom_minimum_size = Vector2(inner_w, 0.0)
+	_tooltip_label.size = Vector2(inner_w, 0.0)
+	_tooltip_popup.custom_minimum_size = Vector2(target_w, 0.0)
+	_tooltip_popup.size = Vector2(target_w, 0.0)
 	var matched_terms: Array[Dictionary] = find_matching_glossary_terms(bbcode_text)
 	_tooltip_label.text = format_tooltip_with_glossary_highlights(bbcode_text, matched_terms)
-	_tooltip_popup.reset_size()
+	_fit_tooltip_popup_size(target_w)
 	_tooltip_popup.visible = true
 	_populate_glossary_stack_from_terms(matched_terms)
 	_position_tooltip_for_focused_link(link)
+	call_deferred("_refit_active_tooltip_deferred")
 
 
 func _ensure_glossary_stack() -> void:
@@ -2352,7 +2446,8 @@ func _populate_glossary_stack_from_terms(terms: Array[Dictionary]) -> void:
 
 	var active_glow: Color = glow_color if use_custom_glow_color else border_color
 	var header_hex: String = _resolve_glossary_highlight_color().to_html()
-	var card_width: float = min(float(tooltip_max_width), 340.0)
+	var card_width: float = minf(_get_effective_tooltip_width(), 340.0)
+	var card_inner_w: float = maxf(160.0, card_width - 24.0)
 
 	for item in terms:
 		var card := PanelContainer.new()
@@ -2370,6 +2465,7 @@ func _populate_glossary_stack_from_terms(terms: Array[Dictionary]) -> void:
 		card.add_theme_stylebox_override("panel", style)
 
 		var pad := MarginContainer.new()
+		pad.name = "CardMargin"
 		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pad.add_theme_constant_override("margin_left", 10)
 		pad.add_theme_constant_override("margin_top", 6)
@@ -2378,12 +2474,14 @@ func _populate_glossary_stack_from_terms(terms: Array[Dictionary]) -> void:
 		card.add_child(pad)
 
 		var lbl := RichTextLabel.new()
+		lbl.name = "CardLabel"
 		lbl.bbcode_enabled = true
 		lbl.fit_content = true
 		lbl.scroll_active = false
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lbl.custom_minimum_size = Vector2(min(card_width, 260.0), 0.0)
+		lbl.custom_minimum_size = Vector2(card_inner_w, 0.0)
+		lbl.size = Vector2(card_inner_w, 0.0)
 		_apply_richtext_fonts(lbl)
 		lbl.add_theme_font_size_override("normal_font_size", glossary_card_font_size)
 		lbl.add_theme_font_size_override("bold_font_size", glossary_card_font_size)
@@ -2395,8 +2493,8 @@ func _populate_glossary_stack_from_terms(terms: Array[Dictionary]) -> void:
 
 		_glossary_stack.add_child(card)
 
-	_glossary_stack.reset_size()
 	_glossary_stack.visible = true
+	_fit_glossary_stack_size()
 
 
 func _hide_glossary_stack() -> void:
@@ -2412,16 +2510,13 @@ func _position_glossary_stack() -> void:
 
 	var vp_size: Vector2 = get_viewport().get_visible_rect().size
 	var tip_pos: Vector2 = _tooltip_popup.global_position
-	var tip_size: Vector2 = _tooltip_popup.get_combined_minimum_size()
-	if _tooltip_popup.size.x > 0.0:
-		tip_size.x = min(max(tip_size.x, _tooltip_popup.size.x), float(tooltip_max_width))
-	if _tooltip_popup.size.y > 0.0:
-		tip_size.y = max(tip_size.y, _tooltip_popup.size.y)
+	var tip_size: Vector2 = _tooltip_popup.size
+	if tip_size.x <= 0.0 or tip_size.y <= 0.0:
+		tip_size = _fit_tooltip_popup_size(_get_effective_tooltip_width())
 
-	var stack_size: Vector2 = _glossary_stack.get_combined_minimum_size()
-	if stack_size.x > tooltip_max_width:
-		stack_size.x = float(tooltip_max_width)
-		_glossary_stack.size.x = float(tooltip_max_width)
+	var stack_size: Vector2 = _glossary_stack.size
+	if stack_size.x <= 0.0 or stack_size.y <= 0.0:
+		stack_size = _fit_glossary_stack_size()
 
 	var gap: float = 8.0
 	var target_pos: Vector2 = Vector2(tip_pos.x, tip_pos.y + tip_size.y + gap)
@@ -2451,10 +2546,9 @@ func _position_tooltip_for_focused_link(link: Dictionary) -> void:
 
 	var body: RichTextLabel = link.body as RichTextLabel
 	var vp_size: Vector2 = get_viewport().get_visible_rect().size
-	var tip_size: Vector2 = _tooltip_popup.get_combined_minimum_size()
-	if tip_size.x > tooltip_max_width:
-		tip_size.x = tooltip_max_width
-		_tooltip_popup.size.x = tooltip_max_width
+	var tip_size: Vector2 = _tooltip_popup.size
+	if tip_size.x <= 0.0 or tip_size.y <= 0.0:
+		tip_size = _fit_tooltip_popup_size(_get_effective_tooltip_width())
 
 	var anchor_pos: Vector2 = global_position + Vector2(24.0, 80.0)
 	var line_height: float = float(detail_font_size) + 8.0
@@ -2502,6 +2596,7 @@ func _position_tooltip_for_focused_link(link: Dictionary) -> void:
 
 func _hide_tooltip() -> void:
 	_tooltip_is_mouse_driven = false
+	_last_tooltip_link = {}
 	if _tooltip_popup != null and is_instance_valid(_tooltip_popup):
 		_tooltip_popup.visible = false
 	_hide_glossary_stack()
@@ -2511,11 +2606,11 @@ func _position_tooltip(mouse_pos: Vector2) -> void:
 	if _tooltip_popup == null or not is_instance_valid(_tooltip_popup) or get_viewport() == null:
 		return
 
+	_last_tooltip_mouse_pos = mouse_pos
 	var vp_size: Vector2 = get_viewport().get_visible_rect().size
-	var tip_size: Vector2 = _tooltip_popup.get_combined_minimum_size()
-	if tip_size.x > tooltip_max_width:
-		tip_size.x = tooltip_max_width
-		_tooltip_popup.size.x = tooltip_max_width
+	var tip_size: Vector2 = _tooltip_popup.size
+	if tip_size.x <= 0.0 or tip_size.y <= 0.0:
+		tip_size = _fit_tooltip_popup_size(_get_effective_tooltip_width())
 
 	var target_pos: Vector2 = mouse_pos + TOOLTIP_CURSOR_OFFSET
 	if target_pos.x + tip_size.x > vp_size.x - 8.0:
