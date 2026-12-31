@@ -46,6 +46,12 @@ enum FocusTooltipMode {
 	AUTO_SHOW = 1          ## Automatically open tooltips whenever a link receives keyboard/controller focus
 }
 
+enum LinkNavigationMode {
+	AUTO = 0,           ## Uses 2D row navigation whenever links share a line or [table=N] is present; vertical list otherwise
+	VERTICAL_LIST = 1,  ## Up/Down cycles links linearly; Left exits navigation
+	HORIZONTAL_2D = 2   ## Left/Right steps across links on the same row; Up/Down moves between rows or neighbor controls
+}
+
 const DEFAULT_BORDER_COLOR: Color = Color.WHITE
 const DEFAULT_BG_COLOR: Color = Color(0.0, 0.23137255, 0.2784314, 0.6784314)
 const DEFAULT_DETAIL_COLOR: Color = Color(0.92, 0.96, 0.98, 1.0)
@@ -452,7 +458,7 @@ const TOOLTIP_CURSOR_OFFSET: Vector2 = Vector2(16.0, 18.0)
 @export_range(1, 8, 1) var max_pinned_glossary_cards: int = 4
 
 ## Font size (px) used inside pinned glossary cards.
-@export_range(10, 48, 1) var glossary_card_font_size: int = 14:
+@export_range(10, 48, 1) var glossary_card_font_size: int = 16:
 	set(value):
 		glossary_card_font_size = value
 		_update_tooltip_style()
@@ -479,6 +485,19 @@ const TOOLTIP_CURSOR_OFFSET: Vector2 = Vector2(16.0, 18.0)
 		layout_mode_type = value
 		_rebuild_detail_sections()
 		notify_property_list_changed()
+
+## Enables vertical scrolling inside %DetailScroll. Disable for compact fixed-row panels.
+@export var enable_vertical_scroll: bool = true:
+	set(value):
+		enable_vertical_scroll = value
+		_update_scroll_mode()
+
+## Automatically updates custom_minimum_size.y to fit visible content (useful inside VBoxContainers).
+@export var auto_fit_height: bool = false:
+	set(value):
+		auto_fit_height = value
+		if auto_fit_height and is_inside_tree():
+			call_deferred("fit_minimum_height")
 
 @export_subgroup("Pagination")
 ## Currently displayed page index in PAGINATED mode (also previews pages live in the Editor).
@@ -545,6 +564,9 @@ const TOOLTIP_CURSOR_OFFSET: Vector2 = Vector2(16.0, 18.0)
 		focus_mode = Control.FOCUS_ALL if enable_keyboard_navigation else Control.FOCUS_NONE
 		update_configuration_warnings()
 		notify_property_list_changed()
+
+## Controls how keyboard/controller arrow keys move between `[url]` links inside this panel.
+@export var link_navigation_mode: LinkNavigationMode = LinkNavigationMode.AUTO
 
 ## AceInputMap node (set to INPUT_MODE.UI) defining all InputMap action names for navigation, page flipping, and tooltip toggling.
 @export var input_map: AceInputMap = null:
@@ -696,7 +718,7 @@ func _validate_property(property: Dictionary) -> void:
 			hide_in_editor = (layout_mode_type != DetailLayoutMode.COLUMNS)
 
 		# Layout -> Navigation
-		"input_map", "allow_bumper_pagination_without_focus", "prompt_display_mode", "focused_link_bg_color", "focused_link_text_color":
+		"link_navigation_mode", "input_map", "allow_bumper_pagination_without_focus", "prompt_display_mode", "focused_link_bg_color", "focused_link_text_color":
 			hide_in_editor = not enable_keyboard_navigation
 		"prev_page_controller_icon", "next_page_controller_icon":
 			hide_in_editor = (not enable_keyboard_navigation or prompt_display_mode == InputPromptMode.KEYBOARD or prompt_display_mode == InputPromptMode.NONE)
@@ -756,10 +778,13 @@ func _ready() -> void:
 		next_btn.pressed.connect(next_page)
 
 	_connect_section_signals()
+	_update_scroll_mode()
 	_update_panel()
 	_update_title_node()
 	_update_grid_layout()
 	_rebuild_detail_sections()
+	if auto_fit_height:
+		call_deferred("fit_minimum_height")
 
 
 func _exit_tree() -> void:
@@ -770,6 +795,8 @@ func _exit_tree() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		_update_panel()
+	elif what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		_hide_tooltip()
 
 
 func _input(event: InputEvent) -> void:
@@ -907,13 +934,81 @@ func _gui_input(event: InputEvent) -> void:
 	if _is_action_pressed_safe(event, accept_action, false):
 		if _nav_zone == NavZone.LINKS and _focused_link_index >= 0 and _focused_link_index < _focusable_links.size():
 			var link: Dictionary = _focusable_links[_focused_link_index]
-			if tooltips_enabled:
+			if tooltips_enabled and focus_tooltip_mode == FocusTooltipMode.TOGGLE_ON_ACCEPT:
 				toggle_focused_tooltip()
 			_on_detail_meta_clicked(link.meta, int(link.section_index))
 		elif _nav_zone == NavZone.PAGINATION:
 			next_page()
 		accept_event()
 		return
+
+
+## Public API: returns the inner %ContentVBox container (inside border-synced margins) for hosting custom child controls.
+func get_content_vbox() -> VBoxContainer:
+	return get_node_or_null("%ContentVBox") as VBoxContainer
+
+
+## Public API: toggles visibility of the built-in %DetailScroll (useful when hosting custom child controls in get_content_vbox()).
+func set_detail_scroll_visible(is_visible: bool) -> void:
+	var scroll: ScrollContainer = detail_scroll if detail_scroll != null else get_node_or_null("%DetailScroll") as ScrollContainer
+	if scroll != null:
+		scroll.visible = is_visible
+	if auto_fit_height and is_inside_tree():
+		call_deferred("fit_minimum_height")
+
+
+## Public API: calculates and applies custom_minimum_size.y to snugly fit margins, title, sections, and any hosted children.
+func fit_minimum_height() -> float:
+	if not is_inside_tree():
+		return custom_minimum_size.y
+	var mc: MarginContainer = margin_container if margin_container != null else get_node_or_null("%MarginContainer") as MarginContainer
+	var vbox: VBoxContainer = get_content_vbox()
+	if mc == null or vbox == null:
+		return custom_minimum_size.y
+
+	var m_top: float = float(mc.get_theme_constant("margin_top"))
+	var m_bot: float = float(mc.get_theme_constant("margin_bottom"))
+	var m_left: float = float(mc.get_theme_constant("margin_left"))
+	var m_right: float = float(mc.get_theme_constant("margin_right"))
+	var inner_w: float = maxf(120.0, (size.x if size.x > 0.0 else custom_minimum_size.x) - m_left - m_right)
+	var sep: float = float(vbox.get_theme_constant("separation"))
+
+	var content_h: float = 0.0
+	var vis_count: int = 0
+	for child in vbox.get_children():
+		if not (child is Control):
+			continue
+		var ctrl: Control = child as Control
+		if not ctrl.visible:
+			continue
+		var ch_h: float = 0.0
+		if ctrl == (detail_scroll if detail_scroll != null else get_node_or_null("%DetailScroll")):
+			for body in _detail_labels:
+				if is_instance_valid(body):
+					body.size.x = inner_w
+					ch_h += float(body.get_content_height())
+			for sub in _subtitle_labels:
+				if is_instance_valid(sub) and sub.visible:
+					ch_h += sub.get_combined_minimum_size().y + float(section_spacing)
+		else:
+			ch_h = ctrl.get_combined_minimum_size().y
+		if vis_count > 0:
+			content_h += sep
+		content_h += ch_h
+		vis_count += 1
+
+	var total_h: float = ceilf(m_top + m_bot + content_h + 2.0)
+	if absf(custom_minimum_size.y - total_h) > 0.5:
+		custom_minimum_size.y = total_h
+	return total_h
+
+
+func _update_scroll_mode() -> void:
+	if not is_inside_tree():
+		return
+	var scroll: ScrollContainer = detail_scroll if detail_scroll != null else get_node_or_null("%DetailScroll") as ScrollContainer
+	if scroll != null:
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if enable_vertical_scroll else ScrollContainer.SCROLL_MODE_DISABLED
 
 
 ## Public API: focus AceDetailPanel and enter keyboard/controller navigation (Links first, or Pagination).
@@ -928,6 +1023,30 @@ func enter_navigation(prefer_pagination: bool = false) -> void:
 		focus_link(0)
 	elif _has_pagination_bar():
 		_enter_pagination_zone()
+
+
+## Public API: focuses this panel entering from [param direction] (e.g. UP from below lands on the last row).
+func enter_navigation_from(direction: Vector2i) -> void:
+	if not enable_keyboard_navigation or not is_inside_tree():
+		return
+	if not has_focus():
+		grab_focus()
+	if _focusable_links.is_empty():
+		if _has_pagination_bar():
+			_enter_pagination_zone()
+		return
+	var rows: Array = _build_link_visual_rows()
+	if direction == Vector2i.UP and not rows.is_empty():
+		var last_row: Array = rows[rows.size() - 1]
+		if not last_row.is_empty():
+			focus_link(int(last_row[0]))
+			return
+	elif direction == Vector2i.LEFT and not rows.is_empty():
+		var first_row: Array = rows[0]
+		if not first_row.is_empty():
+			focus_link(int(first_row[first_row.size() - 1]))
+			return
+	focus_link(0)
 
 
 ## Public API: exit AceDetailPanel navigation, clear highlights/tooltips, and transfer focus to neighbor if configured.
@@ -947,7 +1066,10 @@ func exit_navigation(direction: Vector2i = Vector2i.LEFT) -> void:
 	if target_path != NodePath():
 		var neighbor: Control = get_node_or_null(target_path) as Control
 		if neighbor != null and neighbor.is_visible_in_tree():
-			neighbor.grab_focus()
+			if neighbor is AceDetailPanel and (neighbor as AceDetailPanel).enable_keyboard_navigation:
+				(neighbor as AceDetailPanel).enter_navigation_from(direction)
+			else:
+				neighbor.grab_focus()
 	elif has_focus():
 		release_focus()
 	navigation_exited.emit(direction)
@@ -956,6 +1078,21 @@ func exit_navigation(direction: Vector2i = Vector2i.LEFT) -> void:
 ## Public API: returns the number of `[url]` links currently navigable on the visible page/sections.
 func get_focusable_link_count() -> int:
 	return _focusable_links.size()
+
+
+## Public API: returns the ordered list of `[url]` meta keys currently navigable on the visible page/sections.
+func get_link_meta_keys() -> Array[String]:
+	var keys: Array[String] = []
+	for link in _focusable_links:
+		keys.append(String(link.get("meta", "")))
+	return keys
+
+
+## Public API: returns the currently keyboard/controller-focused link's meta key, or "" if none is focused.
+func get_focused_link_meta() -> String:
+	if _nav_zone == NavZone.LINKS and _focused_link_index >= 0 and _focused_link_index < _focusable_links.size():
+		return String(_focusable_links[_focused_link_index].get("meta", ""))
+	return ""
 
 
 ## Public API: focus a specific link index (0-based) in the active page, highlighting it and showing its tooltip if active.
@@ -1167,7 +1304,7 @@ func find_matching_glossary_terms(bbcode_text: String) -> Array[Dictionary]:
 	var plain: String = _strip_bbcode(bbcode_text)
 	var plain_lower: String = plain.to_lower()
 
-	# Avoid pinning a glossary card for the tooltip's own heading line (e.g., "[b]Micro-Wound[/b]\n...")
+	# Avoid pinning a glossary card for the tooltip's own heading line (e.g., "[b]Critical Hit[/b]\n...")
 	var first_line_lower: String = plain.split("\n", false)[0].strip_edges().to_lower() if plain.strip_edges() != "" else ""
 
 	var seen_canonical: Dictionary[String, bool] = {}
@@ -1221,7 +1358,7 @@ func _rebuild_glossary_lookup() -> void:
 					"needle_lower": cleaned_alias.to_lower(),
 					"canonical": canonical
 				})
-	# Longest match first so "Empty Space Event Deck" wins before "Empty Space"
+	# Longest match first so "Special Event Deck" wins before "Special Event"
 	_glossary_sorted_lookup.sort_custom(
 		func(a: Dictionary, b: Dictionary) -> bool:
 			return String(a.needle_lower).length() > String(b.needle_lower).length()
@@ -1566,6 +1703,10 @@ func _rebuild_detail_sections() -> void:
 
 	var prev_nav_zone: NavZone = _nav_zone
 	var had_focus: bool = has_focus()
+	var prev_focused_idx: int = _focused_link_index
+	var prev_focused_meta: String = ""
+	if prev_nav_zone == NavZone.LINKS and prev_focused_idx >= 0 and prev_focused_idx < _focusable_links.size():
+		prev_focused_meta = String(_focusable_links[prev_focused_idx].get("meta", ""))
 
 	_hide_tooltip()
 	_section_containers.clear()
@@ -1641,13 +1782,26 @@ func _rebuild_detail_sections() -> void:
 	_apply_typography()
 	_apply_alignment()
 	_rebuild_pagination_bar()
+	if auto_fit_height:
+		fit_minimum_height()
+		call_deferred("fit_minimum_height")
 
-	# Preserve active keyboard/controller focus cleanly across page flips
+	# Preserve active keyboard/controller focus cleanly across live rebuilds & page flips
 	if had_focus and enable_keyboard_navigation:
 		if prev_nav_zone == NavZone.PAGINATION and _has_pagination_bar():
 			_enter_pagination_zone()
 		elif _focusable_links.size() > 0:
-			focus_link(0)
+			var restored_idx: int = 0
+			if not prev_focused_meta.is_empty():
+				var found_meta: bool = false
+				for i in range(_focusable_links.size()):
+					if String(_focusable_links[i].get("meta", "")) == prev_focused_meta:
+						restored_idx = i
+						found_meta = true
+						break
+				if not found_meta and prev_focused_idx >= 0:
+					restored_idx = clampi(prev_focused_idx, 0, _focusable_links.size() - 1)
+			focus_link(restored_idx)
 		elif _has_pagination_bar():
 			_enter_pagination_zone()
 		else:
@@ -1958,6 +2112,8 @@ func _extract_focusable_links(raw_bbcode: String, section_index: int, body: Rich
 	if raw_bbcode == "" or raw_bbcode.find("[url") == -1:
 		return
 	_ensure_link_regex()
+	var img_rx := RegEx.new()
+	img_rx.compile("\\[img[^\\]]*\\].*?\\[/img\\]")
 
 	var match_idx: int = 0
 	var occurrence_counts: Dictionary[String, int] = {}
@@ -1965,18 +2121,25 @@ func _extract_focusable_links(raw_bbcode: String, section_index: int, body: Rich
 		var url_attr: String = m.get_string(1).strip_edges()
 		var inner_text: String = m.get_string(2)
 		var plain_label: String = _strip_bbcode(inner_text)
+		var parsed_label: String = _strip_bbcode(img_rx.sub(inner_text, "\uFFFC", true))
 		var meta_key: String = plain_label
 		if url_attr.begins_with("="):
 			meta_key = url_attr.substr(1).strip_edges().trim_prefix("\"").trim_suffix("\"")
 
-		var occ: int = int(occurrence_counts.get(plain_label, 0))
-		occurrence_counts[plain_label] = occ + 1
+		var occ_key: String = parsed_label if not parsed_label.is_empty() else "\uFFFC"
+		var occ: int = int(occurrence_counts.get(occ_key, 0))
+		occurrence_counts[occ_key] = occ + 1
+
+		var prefix_chunk: String = raw_bbcode.substr(0, m.get_start())
+		var source_row: int = prefix_chunk.count("\n")
 
 		_focusable_links.append({
 			"section_index": section_index,
 			"body": body,
 			"meta": meta_key,
 			"label": plain_label,
+			"parsed_label": parsed_label,
+			"source_row": source_row,
 			"match_index": match_idx,
 			"occurrence": occ
 		})
@@ -2093,18 +2256,78 @@ func _get_active_link_grid_columns() -> int:
 	return 1
 
 
+func _is_2d_horizontal_link_nav_active() -> bool:
+	if link_navigation_mode == LinkNavigationMode.VERTICAL_LIST:
+		return false
+	if link_navigation_mode == LinkNavigationMode.HORIZONTAL_2D:
+		return true
+	if _get_active_link_grid_columns() > 1:
+		return true
+	# AUTO: enable 2D row nav if multiple links share any visual row
+	var rows: Array = _build_link_visual_rows()
+	for r in rows:
+		if (r as Array).size() > 1:
+			return true
+	return false
+
+
+func _build_link_visual_rows() -> Array:
+	var rows: Array = []
+	if _focusable_links.is_empty():
+		return rows
+
+	var table_cols: int = _get_active_link_grid_columns()
+	if table_cols > 1:
+		var idx: int = 0
+		while idx < _focusable_links.size():
+			var row: Array[int] = []
+			for _c in range(table_cols):
+				if idx < _focusable_links.size():
+					row.append(idx)
+					idx += 1
+			rows.append(row)
+		return rows
+
+	# Group links by (section_index, source_row) in document order
+	var row_keys: Array[String] = []
+	var row_map: Dictionary = {}
+	for i in range(_focusable_links.size()):
+		var link: Dictionary = _focusable_links[i]
+		var rk: String = "%d:%d" % [int(link.get("section_index", 0)), int(link.get("source_row", 0))]
+		if not row_map.has(rk):
+			row_keys.append(rk)
+			row_map[rk] = []
+		(row_map[rk] as Array).append(i)
+	for rk in row_keys:
+		rows.append(row_map[rk])
+	return rows
+
+
+func _find_link_row_col(rows: Array, link_idx: int) -> Vector2i:
+	for r_idx in range(rows.size()):
+		var row: Array = rows[r_idx]
+		var c_idx: int = row.find(link_idx)
+		if c_idx != -1:
+			return Vector2i(c_idx, r_idx)
+	return Vector2i(0, 0)
+
+
 func _handle_nav_left() -> void:
 	if _nav_zone == NavZone.PAGINATION:
 		prev_page()
 		return
-	var cols: int = _get_active_link_grid_columns()
-	if _nav_zone == NavZone.LINKS and cols > 1 and _focusable_links.size() > 0:
-		var col: int = _focused_link_index % cols
-		if col > 0:
-			focus_link(_focused_link_index - 1)
+	if _nav_zone == NavZone.LINKS and _focusable_links.size() > 0 and _is_2d_horizontal_link_nav_active():
+		var rows: Array = _build_link_visual_rows()
+		var pos: Vector2i = _find_link_row_col(rows, _focused_link_index)
+		var row: Array = rows[pos.y]
+		if pos.x > 0:
+			focus_link(int(row[pos.x - 1]))
 			return
-		if _focused_link_index > 0 and focus_neighbor_left == NodePath():
-			focus_link(_focused_link_index - 1)
+		if focus_neighbor_left == NodePath():
+			if pos.y > 0:
+				var prev_row: Array = rows[pos.y - 1]
+				focus_link(int(prev_row[prev_row.size() - 1]))
+				return
 			return
 	exit_navigation(Vector2i.LEFT)
 
@@ -2113,11 +2336,18 @@ func _handle_nav_right() -> void:
 	if _nav_zone == NavZone.PAGINATION:
 		next_page()
 		return
-	var cols: int = _get_active_link_grid_columns()
-	if _nav_zone == NavZone.LINKS and cols > 1 and _focusable_links.size() > 0:
-		var col: int = _focused_link_index % cols
-		if _focused_link_index + 1 < _focusable_links.size() and (col + 1 < cols or focus_neighbor_right == NodePath()):
-			focus_link(_focused_link_index + 1)
+	if _nav_zone == NavZone.LINKS and _focusable_links.size() > 0 and _is_2d_horizontal_link_nav_active():
+		var rows: Array = _build_link_visual_rows()
+		var pos: Vector2i = _find_link_row_col(rows, _focused_link_index)
+		var row: Array = rows[pos.y]
+		if pos.x + 1 < row.size():
+			focus_link(int(row[pos.x + 1]))
+			return
+		if focus_neighbor_right == NodePath():
+			if pos.y + 1 < rows.size():
+				var next_row: Array = rows[pos.y + 1]
+				focus_link(int(next_row[0]))
+				return
 			return
 	if focus_neighbor_right != NodePath():
 		exit_navigation(Vector2i.RIGHT)
@@ -2125,21 +2355,27 @@ func _handle_nav_right() -> void:
 
 func _handle_nav_down() -> void:
 	if _nav_zone == NavZone.LINKS:
-		var cols: int = _get_active_link_grid_columns()
-		if cols > 1:
-			var cur_row: int = _focused_link_index / cols
-			var last_row: int = (_focusable_links.size() - 1) / cols
-			if cur_row < last_row:
-				focus_link(mini(_focused_link_index + cols, _focusable_links.size() - 1))
+		if _is_2d_horizontal_link_nav_active():
+			var rows: Array = _build_link_visual_rows()
+			var pos: Vector2i = _find_link_row_col(rows, _focused_link_index)
+			if pos.y + 1 < rows.size():
+				var next_row: Array = rows[pos.y + 1]
+				var target_col: int = mini(pos.x, next_row.size() - 1)
+				focus_link(int(next_row[target_col]))
 			elif _has_pagination_bar():
 				_enter_pagination_zone()
-			elif _focusable_links.size() > 0:
-				focus_link(_focused_link_index % cols)
+			elif focus_neighbor_bottom != NodePath():
+				exit_navigation(Vector2i.DOWN)
+			elif not rows.is_empty():
+				var first_row: Array = rows[0]
+				focus_link(int(first_row[mini(pos.x, first_row.size() - 1)]))
 		else:
 			if _focused_link_index + 1 < _focusable_links.size():
 				focus_link(_focused_link_index + 1)
 			elif _has_pagination_bar():
 				_enter_pagination_zone()
+			elif focus_neighbor_bottom != NodePath():
+				exit_navigation(Vector2i.DOWN)
 			elif _focusable_links.size() > 0:
 				focus_link(0)
 	elif _nav_zone == NavZone.NONE:
@@ -2156,10 +2392,13 @@ func _handle_nav_up() -> void:
 		elif focus_neighbor_top != NodePath():
 			exit_navigation(Vector2i.UP)
 	elif _nav_zone == NavZone.LINKS:
-		var cols: int = _get_active_link_grid_columns()
-		if cols > 1:
-			if _focused_link_index - cols >= 0:
-				focus_link(_focused_link_index - cols)
+		if _is_2d_horizontal_link_nav_active():
+			var rows: Array = _build_link_visual_rows()
+			var pos: Vector2i = _find_link_row_col(rows, _focused_link_index)
+			if pos.y > 0:
+				var prev_row: Array = rows[pos.y - 1]
+				var target_col: int = mini(pos.x, prev_row.size() - 1)
+				focus_link(int(prev_row[target_col]))
 			elif focus_neighbor_top != NodePath():
 				exit_navigation(Vector2i.UP)
 		else:
@@ -2555,7 +2794,7 @@ func _position_tooltip_for_focused_link(link: Dictionary) -> void:
 
 	if body != null and is_instance_valid(body):
 		var parsed: String = body.get_parsed_text()
-		var label_str: String = String(link.label)
+		var label_str: String = String(link.get("parsed_label", link.get("label", "")))
 		if label_str.is_empty():
 			label_str = "\uFFFC"
 		var occ: int = int(link.occurrence)
